@@ -83,7 +83,12 @@ For each year, the area-weighted mean, SD and 10th / 50th / 90th percentile of R
 mean is the Theil-Sen slope (`trend::sens.slope`) with a Mann-Kendall test; per-cell Sen slopes and p-values mark **degrading**
 cells (negative slope, p < `Cfg.Degrade.P` = 0.1) and improving cells. `RPI_now` is the mean of 2020-2022. RPI and actual GPP are
 cross-checked against MODIS NDVI and EVI, per year and across cells, because RPI is a ratio of actual to modelled potential GPP and
-need not track greenness.
+need not track greenness. The RPI product's own skill layers for the potential-GPP model (pixel-level MAE, RMSE and R2) are averaged over
+the AOI and written to `rpi_model_skill.csv`, with the errors also as a share of the ranch's mean actual GPP, so the report can quote how well
+the RPI denominator is modelled. `13_rpi_robustness.R` then tests how far the RPI statements can be pushed: the 95% interval of the ranch-mean
+slope and its sensitivity to the first and last year, pixel significance after a Benjamini-Hochberg correction, the trend after allowing for
+rainfall, the size of trend a 23-year series can detect (simulation), the rank correlation with terrain, pan-catchment trends and the position of
+Amaka among the TTWCA ranch polygons and the two Tsavo parks.
 
 ## 8. Seasonal ecohydrology and climate context [6.4, 2]
 

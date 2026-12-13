@@ -45,7 +45,7 @@ method is in [`docs/methodology.md`](docs/methodology.md).
 | *01_boundary_prep.R* | Verifies the shapefile CRS, builds the AOI (the TTWCA Musamiti polygon as delivered, or a supplied boundary file; `Cfg.AOI.Mode`), builds the 7 km catchment envelope, writes context layers and the GEE boundary. |
 | *02_dem_prep.R* | Ingests the GEE DEM, reprojects, clips to the envelope, QA, compares with the phone altitudes at the field points. |
 | *03_hydrology.R* | WhiteboxTools breach, D8 / D-infinity flow routing, streams (threshold calibrated), TWI, slope, TPI, Strahler order, cell terrain table. |
-| *04_rpi_analysis.R* | RPI zonal statistics, Theil-Sen / Mann-Kendall trends, degrading cells, MODIS cross-check. |
+| *04_rpi_analysis.R* | RPI zonal statistics, Theil-Sen / Mann-Kendall trends, degrading cells, MODIS cross-check, model-skill summary. |
 | *05_pmlv2_ecohydrology.R* | Seasonal GPP, ET components, Es/ET, WUE; rainfall, drought years (SPI), SMAP, LST, MODIS context. |
 | *06_landcover_studypixels.R* | Within-ranch land cover from 10 m WorldCover + Sentinel-2; shrub-to-tree check; bare-and-wet flag. The 500 m study pixels are the Kenya-wide baseline only. |
 | *07_riparian_analysis.R* | Riparian corridor condition and the distance-to-stream gradient. |
@@ -54,6 +54,7 @@ method is in [`docs/methodology.md`](docs/methodology.md).
 | *10_integrated_stress.R* | Composite stress index (annual, DRY, LR) and recommendation zones A-E. |
 | *11_pan_siting.R* | Suitability surface, candidate sites by non-maximum suppression, weight sensitivity, rehabilitation comparison. |
 | *12_maps_figures.R* | Report figures (tmap + ggplot2). |
+| *13_rpi_robustness.R* | Checks behind the RPI statements: trend uncertainty, false-discovery rate, rainfall adjustment, detectable trend (simulation), terrain, pan-catchment trends and regional ranking. |
 
 ### GEE scripts (`gee/`) - run in the Earth Engine Code Editor
 
@@ -103,7 +104,7 @@ Required: R >= 4.4 and the packages listed in `00_setup.R` (installed on first r
 2. **CRS check** (brief 9.1): *done* - confirmed as EPSG:32737 by overlay on imagery (`docs/known_issues.md` C1). To re-check on another machine or with a new boundary, overlay `outputs/figures/crs_check/*.kml` on imagery at zoom 14 or higher; if the file tag is wrong, set `Cfg.Ranches.CRS.Assumed` in `00_setup.R` and re-run step 1.
 3. In the Code Editor: create the asset folder, run and export `gee/01_amaka_boundary_export.js` (instructions in its header), then `gee/02_dem_amaka_export.js` and the seasonal scripts. Save your edited copies back to `gee/`.
 4. Download the Drive exports (`Amaka_GEE_Exports/`) into `data/gee_exports/`.
-5. Run `R/02` to `R/12` in order (each sources `00_setup.R`; none takes more than a few minutes).
+5. Run `R/02` to `R/13` in order (each sources `00_setup.R`; none takes more than a few minutes).
 6. Add coordinates for the desilting dam (AMK_P05) to `data/water_pans/water_pans.csv` and re-run `R/08` to write its pre-intervention baseline.
 7. Knit `scripts/Mureithi_Amaka-Ranch-Terrain&Hydrology-Analysis.Rmd`.
 
