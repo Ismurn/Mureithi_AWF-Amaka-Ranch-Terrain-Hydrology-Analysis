@@ -155,7 +155,7 @@ Vegetation condition, rainfall, fire and terrain are the context for all three.
 ## Reading the maps: four things that catch people out {-}
 
 ::: {.note}
-* **The RPI trend map is coloured the opposite way to what most people expect: blue is a falling slope, red-brown is a rising one.** Read its legend before drawing any conclusion.
+* On the **RPI trend** map, **red-brown is a falling slope and blue a rising one**. Colour shows direction only: almost none of it is statistically significant.
 * On the **stress** maps, paler (yellow) means **more** stress.
 * On the **ET, GPP, Es/ET, bare-soil and NDVI** maps, paler means a **higher** value.
 * **Black outline** = the analysed polygon (in the pan maps it is dashed). **Red dots** = pans that do not hold water; **blue** = the working dam. Coarse data (RPI at 460 m, water fluxes at 500 m) appear as square blocks on purpose: they are not smoothed.
@@ -291,7 +291,7 @@ script_section("R/04_rpi_analysis.R", list(
   "6" = "An independent check against MODIS greenness. Year to year the two agree only weakly, so RPI should not be read as simply 'greenness'.",
   "7" = "Writes the map layers."),
   after = list("7" = list(
-    fig("fig_rpi_maps.png", "RPI now, and its trend", "Left: average RPI for 2020-2022 (brown low, about 0.5; blue high, about 0.8). Right: trend 2000-2022 per pixel; **blue is falling, red-brown is rising**.",
+    fig("fig_rpi_maps.png", "RPI now, and its trend", "Left: average RPI for 2020-2022 (brown low, about 0.5; blue high, about 0.8). Right: trend 2000-2022 per pixel; **red-brown is falling, blue is rising**.",
         sprintf("Condition is patchy rather than divided into good and bad zones. There is no coherent area of decline: only %d of %d pixels have a significant trend (%d falling, %d rising), and none survives a false-discovery-rate correction.",
                 Pix$declining + Pix$increasing, Pix$n_pixels, Pix$declining, Pix$increasing)),
     fig("fig_rpi_series.png", "RPI year by year", "Ranch average for each year (points), the middle 80% of pixels (grey band) and the trend line (dashed).",

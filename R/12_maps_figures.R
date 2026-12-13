@@ -83,7 +83,8 @@ build("fig_rpi_maps", {
   Rpi <- rep_to_dem(rr("rpi_now.tif")); Sen <- rep_to_dem(rr("rpi_sen_slope.tif"))
   lim.s <- max(abs(c(q_aoi(Sen, .02), q_aoi(Sen, .98)))) * c(-1, 1)
   save_tm(list(map_r(Rpi, "RPI now (mean of 2020-2022)", "scico.roma", c(q_aoi(Rpi, .02), q_aoi(Rpi, .98)), legend = "RPI"),
-               map_r(Sen, "RPI trend 2000-2022 (Sen slope per year)", "scico.vik", lim.s, midpoint = 0, legend = "per year")), "fig_rpi_maps.png", 2, 10, 5)
+               # "-" reverses the palette so that a falling slope reads red and a rising one blue, as readers expect
+               map_r(Sen, "RPI trend 2000-2022 (Sen slope per year)", "-scico.vik", lim.s, midpoint = 0, legend = "per year")), "fig_rpi_maps.png", 2, 10, 5)
 })
 build("fig_rpi_series", {
   z <- dplyr::filter(tab("rpi_zonal_annual.csv"), variable == "rpi"); tr <- dplyr::filter(tab("rpi_trend_summary.csv"), variable == "rpi")
