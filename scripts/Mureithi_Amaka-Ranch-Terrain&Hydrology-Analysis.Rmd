@@ -56,6 +56,7 @@ Ps  <- tb("pan_catchment_static.csv");         ps <- function(id, col) Ps[[col]]
 Hy  <- tb("pan_hypothesis_scores.csv");        hy <- function(id, k, col = "score") Hy[[col]][Hy$pan_id == id & startsWith(Hy$hypothesis, paste0("H", k, " "))]
 Rh  <- tb("rehabilitation_gap_gain.csv");      rh <- function(id, col) Rh[[col]][Rh$pan_id == id]
 Dg  <- tb("pan_diagnostics.csv")
+Sk  <- tb("rpi_model_skill.csv")
 Tr  <- tb("rpi_trend_summary.csv");            tr <- Tr[Tr$variable == "rpi", ]
 Cl  <- tb("climate_context_summary.csv");      cl <- function(ds, v, s, col) Cl[[col]][Cl$dataset == ds & Cl$variable == v & Cl$season == s]
 Pm  <- tb("pml_summary.csv");                  pm <- function(s, col) Pm[[col]][Pm$season == s]
@@ -119,7 +120,7 @@ None of this can be confirmed from orbit. Wall integrity, spillway, leakage and 
 
 ## Vegetation, fire and the stress index
 
-- **No trend in vegetation condition.** The Rangeland Productivity Index (RPI) shows no significant trend over 2000-2022 (Sen slope `r f4(tr$sen_slope_per_year)` per year, Mann-Kendall p = `r f2(tr$mk_p)`); `r pc(tr$aoi_cells_degrading_pct, 1)` of cells are degrading and `r pc(tr$aoi_cells_improving_pct, 1)` improving.
+- **No trend in vegetation condition.** The Relative Productivity Index (RPI) shows no significant trend over 2000-2022 (Sen slope `r f4(tr$sen_slope_per_year)` per year, Mann-Kendall p = `r f2(tr$mk_p)`); `r pc(tr$aoi_cells_degrading_pct, 1)` of cells are degrading and `r pc(tr$aoi_cells_improving_pct, 1)` improving.
 - **Fire is rare and does not explain most woody loss.** Only `r pc(aoi.burned.pct)` of the ranch's cells burned in 2001-2024 (in `r paste(aoi.burn.yrs, collapse = " and ")`), and nothing has been mapped since 2008. Where fire does occur, mature trees are lost `r f0(fx("envelope", "exposure_rate_ratio"))` times faster per exposed pixel-year, yet only `r pc(fx("envelope", "burned_and_lost_pct"))` of mature-tree loss pixels around Amaka coincide with a burn. The rest is not fire; elephants are one candidate, but charcoal, clearing and drought look the same from orbit.
 - **The stress index ranks places, not seasons.** The dry-season and long-rains surfaces correlate at `r f2(ss("DRY", "cor_with_LR"))` and differ by `r f3(ss("DRY", "aoi_mean") - ss("LR", "aoi_mean"))` on average, so the structural index barely changes between seasons. Zone C (pan protection) is empty: no pan catchment is both in the top quartile of stress and losing productivity.
 
@@ -153,7 +154,7 @@ The polygon is coarse (five vertices). Two caveats follow from it. First, the au
 | Layer | Source | Resolution | Period | Used for |
 |---|---|---|---|---|
 | Elevation | Copernicus GLO-30 (a surface model) | 30 m | static | streams, wetness, slope, catchments |
-| Rangeland Productivity Index | RPI v2 (Lomax) | ~460 m | 2000-2022, annual | vegetation trend and condition |
+| Relative Productivity Index | RPI v2 (Lomax) | ~460 m | 2000-2022, annual | vegetation trend and condition |
 | Evapotranspiration, GPP | PML-V2 | 500 m | 2001-2020, 8-day | seasonal water use, bare-soil share of ET |
 | Rainfall | CHIRPS | ~5 km | 2000-2024 | seasons, drought years |
 | Vegetation indices | MODIS (250 m) and Sentinel-2 (10 m) | 10-250 m | 2001-2024; 2019-2024 | greenness, bare soil, wetness |
@@ -183,7 +184,7 @@ fg("03_stream_calibration.png")
 
 ## Productivity trend
 
-```{r rpi-maps, fig.cap = "Rangeland Productivity Index now (mean of 2020-2022) and its 2000-2022 trend. Cells are the ~460 m native grid."}
+```{r rpi-maps, fig.cap = "Relative Productivity Index now (mean of 2020-2022) and its 2000-2022 trend. Cells are the ~460 m native grid."}
 fg("fig_rpi_maps.png")
 ```
 
@@ -193,7 +194,7 @@ fg("fig_rpi_series.png")
 
 RPI averages `r f2(tr$mean_all)` over Amaka and shows **no significant trend** (`r f4(tr$sen_slope_per_year)` per year, or `r f2(tr$sen_slope_pct_per_year)`% per year; Mann-Kendall p = `r f2(tr$mk_p)`). The mean of the last three years is `r pc(abs(tr$change_pct), 1)` below the first three, which is within the year-to-year swing set by rainfall. Only `r pc(tr$aoi_cells_degrading_pct, 1)` of cells have a significant downward trend and `r pc(tr$aoi_cells_improving_pct, 1)` an upward one, so the "is degrading" term of the stress index is close to zero everywhere. RPI is a little higher in wetter terrain (`r f2(tb("rpi_by_twi_quintile.csv")$rpi_now[1])` in the driest wetness quintile, `r f2(tb("rpi_by_twi_quintile.csv")$rpi_now[5])` in the wettest).
 
-One caution about RPI itself: year to year it follows MODIS NDVI only weakly over Amaka (r = `r f2(tb("crosscheck_modis_vs_rpi.csv")$pearson[1])`, 22 years), although the spatial pattern of actual GPP agrees closely with NDVI (r = `r f2(tb("crosscheck_modis_vs_rpi.csv")$pearson[5])` across the ranch's cells). Treat RPI as a coarse, ratio-based index.
+One caution about RPI itself: year to year it follows MODIS NDVI only weakly over Amaka (r = `r f2(tb("crosscheck_modis_vs_rpi.csv")$pearson[1])`, 22 years), although the spatial pattern of actual GPP agrees closely with NDVI (r = `r f2(tb("crosscheck_modis_vs_rpi.csv")$pearson[5])` across the ranch's cells). Treat RPI as a coarse, ratio-based index. RPI is also only as good as the model of potential GPP it divides by. The skill layers that ship with the RPI product (pixel-level R^2^, MAE and RMSE of that model) average R^2^ = `r f2(Sk$rsq)` over Amaka, with MAE `r f0(Sk$mae)` and RMSE `r f0(Sk$rmse)` in the units of the GPP layers (`r f0(Sk$mae_pct_of_gpp)`% and `r f0(Sk$rmse_pct_of_gpp)`% of the ranch's mean actual GPP). That is a moderate fit, so small RPI differences between places or years should not be over-read.
 
 ## Rainfall and drought years
 

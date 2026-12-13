@@ -13,7 +13,7 @@ Root: `Datasets_and_Shapefiles/` (override with the `AMAKA_DATASETS_DIR` environ
 | `Path.SettledAreas` | `Tsavo_Conservation_Areas/SettledAreas.shp` | 9 settled-area polygons (one has an empty name) | tagged EPSG:32737, same source as the ranches (C1) |
 | `Path.TsavoEast` / `Path.TsavoWest` | `WDPA_Amboseli_Tsavo/National Parks&Reserves/Tsavo{East,West}-WDPA_..._shp/..._shp_0/..._shp-polygons.shp` | WDPA national park polygons (Apr 2025) | EPSG:4326 |
 | `Path.Kenya.Admin1` | `Country_Borders/kenya_regional_admin1_boundary_wgs84.shp` | Kenya regional boundaries | EPSG:4326 |
-| `Path.RPI` | `RPI Datasets (GuyLomax)/rpi_ea_v2.tif` | Relative Performance Index, layers `rpi.2000` ... `rpi.2022` (23) | EPSG:4326, 0.004167 deg (~460 m), East Africa |
+| `Path.RPI` | `RPI Datasets (GuyLomax)/rpi_ea_v2.tif` | Relative Productivity Index (Lomax et al. 2026), layers `rpi.2000` ... `rpi.2022` (23) | EPSG:4326, 0.004167 deg (~460 m), East Africa |
 | `Path.RPI.GPP.Act` | `.../actual_gpp_ea_v2.tif` | Actual GPP, `GPP.2000` ... `GPP.2022` | as above |
 | `Path.RPI.GPP.Pot` | `.../potential_gpp_ea_v2.tif` | Potential GPP, `potential_gpp_predicted.2000` ... | as above |
 | `Path.RPI.TempPerf` | `.../rpi_ea_temporal_performance.tif` | Model skill: `mae`, `rmse`, `rsq` | as above |

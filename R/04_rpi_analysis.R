@@ -1,4 +1,4 @@
-# 04_rpi_analysis.R  -  Resilience / performance (RPI) analysis inside Amaka
+# 04_rpi_analysis.R  -  Relative Productivity Index (RPI) analysis inside Amaka
 # PURPOSE
 #   Zonal statistics, spatial pattern and pixel-wise Theil-Sen trends of RPI (and of actual and
 #   potential GPP) inside Amaka; flag "degrading" pixels; stratify by TWI quintile; cross-check
@@ -13,6 +13,7 @@
 #   outputs/tables/rpi_trend_summary.csv       AOI-level Theil-Sen + Mann-Kendall, share of degrading cells
 #   outputs/tables/rpi_by_twi_quintile.csv     RPI now / trend by TWI quintile (AOI cells)
 #   outputs/tables/crosscheck_modis_vs_rpi.csv RPI / GPP versus MODIS NDVI / EVI (time series and spatial)
+#   outputs/tables/rpi_model_skill.csv         ranch means of the potential-GPP model's skill layers (MAE, RMSE, R2), also as % of mean actual GPP
 #   outputs/tables/cells_rpi.csv               one row per analysis cell (keyed on cell_id)
 #   outputs/rasters/rpi_now.tif, rpi_sen_slope.tif, rpi_sen_p.tif, rpi_degrading.tif, gpp_sen_slope.tif
 #
@@ -22,7 +23,7 @@
 #   * "Degrading" = Theil-Sen slope < 0 with Mann-Kendall p < Cfg.Degrade.P (0.1), per cell.
 #   * RPI_now (used by the stress index) = mean of Cfg.RPI.Now.Years (2020-2022) to damp single-year noise.
 #   * Land-cover stratification is done in 06 (it needs the 10 m land cover); TWI quintiles are done here.
-#   * RPI is a performance ratio relative to modelled potential GPP: it says how far a pixel is from what
+#   * RPI is the ratio of actual to modelled potential GPP (Lomax et al. 2026): it says how far a pixel is from what
 #     its climate and soil could support, not what caused the gap (9.9: a structural index).
 
 if (!exists("Setup.Loaded")) source("R/00_setup.R")
@@ -128,7 +129,17 @@ readr::write_csv(Trend.Summary, file.path(Dir.Out.Tables, "rpi_trend_summary.csv
 print(as.data.frame(Trend.Summary |> dplyr::mutate(dplyr::across(where(is.numeric), ~ signif(.x, 3)))), row.names = FALSE)
 
 # Reliability: how well does the model of potential GPP fit here (the RPI denominator)?
-message(sprintf("  potential-GPP model fit inside the AOI: rsq mean %.2f, rmse mean %.3f", mean(Joined$rsq[In.Aoi], na.rm = TRUE), mean(Joined$rmse[In.Aoi], na.rm = TRUE)))
+# The RPI product ships pixel-level skill layers for that model (Perf: mae, rmse, rsq). Their ranch means are written to a table so the
+# report can quote them next to the RPI mean. Area-weighted over the AOI like the other ranch means above (zonal_stat); the error metrics
+# are also given as a share of the ranch's mean actual GPP over the whole record, the same years the skill layers describe. Units are
+# those of the GPP layers.
+Skill.Aoi   <- zonal_stat(Perf, AOI.Sf)                                                    # area-weighted mean of mae, rmse, rsq inside the AOI
+Gpp.Mean    <- Trend.Summary$mean_all[Trend.Summary$variable == "gpp_actual"]              # mean of the annual AOI means, 2000-2022
+Model.Skill <- tibble::tibble(n_cells_in_aoi = sum(In.Aoi), mae = Skill.Aoi$mae, rmse = Skill.Aoi$rmse, rsq = Skill.Aoi$rsq,
+                              gpp_actual_mean = Gpp.Mean, mae_pct_of_gpp = 100 * Skill.Aoi$mae / Gpp.Mean, rmse_pct_of_gpp = 100 * Skill.Aoi$rmse / Gpp.Mean)
+readr::write_csv(Model.Skill, file.path(Dir.Out.Tables, "rpi_model_skill.csv"))
+message(sprintf("  potential-GPP model skill inside the AOI: R2 %.2f, MAE %.0f (%.0f%% of mean actual GPP), RMSE %.0f (%.0f%%)",
+                Model.Skill$rsq, Model.Skill$mae, Model.Skill$mae_pct_of_gpp, Model.Skill$rmse, Model.Skill$rmse_pct_of_gpp))
 
 
 # PHASE 5: Stratify by TWI quintile

@@ -90,7 +90,7 @@ build("fig_rpi_series", {
   b0 <- stats::median(z$mean - tr$sen_slope_per_year * z$year)
   p <- ggplot2::ggplot(z, ggplot2::aes(year, mean)) + ggplot2::geom_ribbon(ggplot2::aes(ymin = p10, ymax = p90), fill = "grey85") + ggplot2::geom_line(colour = "grey30") +
     ggplot2::geom_point(colour = "#08306b") + ggplot2::geom_abline(intercept = b0, slope = tr$sen_slope_per_year, colour = "firebrick", linetype = "dashed") +
-    ggplot2::labs(x = NULL, y = "Rangeland Productivity Index", title = "RPI over Amaka, 2000-2022",
+    ggplot2::labs(x = NULL, y = "Relative Productivity Index", title = "RPI over Amaka, 2000-2022",
                   subtitle = wrap(sprintf("AOI mean (line) and 10th-90th percentile of cells (band); Sen slope %+.4f per year (dashed), Mann-Kendall p = %.2f: no significant trend", tr$sen_slope_per_year, tr$mk_p), 100)) + theme_amaka
   save_gg(p, "fig_rpi_series.png", 8, 4.2)
 })
