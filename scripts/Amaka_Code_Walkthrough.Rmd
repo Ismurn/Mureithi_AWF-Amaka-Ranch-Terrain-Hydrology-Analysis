@@ -1,0 +1,514 @@
+---
+title: "Amaka Ranch terrain, water and vegetation: code walkthrough"
+subtitle: "What each script does, and what each map and figure tells us"
+author: "Isaac Nduta Mureithi"
+date: "`r format(Sys.Date(), '%d %B %Y')`"
+output:
+  html_document:
+    toc: true
+    toc_depth: 2
+    toc_float:
+      collapsed: true
+    number_sections: true
+    code_folding: hide
+    code_download: true
+    theme: flatly
+    highlight: tango
+knit: (function(input, ...) {
+    root <- dirname(dirname(normalizePath(input)));
+    rmarkdown::render(
+      input,
+      output_file = file.path(root, "outputs", "reports", "Amaka_Code_Walkthrough.html"),
+      envir = globalenv())
+  })
+---
+
+```{r setup, include = FALSE}
+# =====================================================================================================
+# HOW THIS PAGE WORKS
+#   * The code shown is read directly from R/ and gee/ when the page is knitted, so it always matches the repository.
+#     It is DISPLAYED, not run, so knitting takes well under a minute and needs none of the large rasters.
+#   * The maps are the PNGs the pipeline wrote to outputs/figures/, and the numbers are read from outputs/tables/.
+#     After changing the analysis, re-run the R/ scripts and knit this page again.
+#   * Each script is split at its "# PHASE n:" markers. Any phase or figure that has no description here is listed
+#     automatically in the last section, so nothing can be silently left out.
+# =====================================================================================================
+knitr::opts_chunk$set(echo = FALSE, message = FALSE, warning = FALSE, fig.align = "center")
+options(knitr.kable.NA = "")
+
+Root <- local({
+  d <- normalizePath(getwd(), winslash = "/")
+  while (!file.exists(file.path(d, "R", "00_setup.R"))) {
+    if (identical(dirname(d), d)) stop("Repository root (the folder with R/00_setup.R) not found at or above ", getwd())
+    d <- dirname(d)
+  }
+  d
+})
+Fig.Dir  <- file.path(Root, "outputs", "figures")
+Tab.Dir  <- file.path(Root, "outputs", "tables")
+Knit.Env <- environment()
+
+tb   <- function(f) utils::read.csv(file.path(Tab.Dir, f), check.names = FALSE, stringsAsFactors = FALSE)
+fx   <- function(x, d = 2) formatC(x, format = "f", digits = d, big.mark = ",")
+kbl  <- function(x, caption) c(sprintf("**Table. %s**", caption), "", knitr::kable(x, "pipe", row.names = FALSE, format.args = list(big.mark = ",")), "")
+read_lines <- function(f) readLines(file.path(Root, f), warn = FALSE, encoding = "UTF-8")
+
+# ---- code blocks, figure boxes and the script sections ----
+CODE <- list(); Chunk.N <- 0; Fig.N <- 1; Fig.Used <- character(0); Undescribed <- character(0); Scripts.Shown <- character(0)
+
+code_chunk <- function(key, engine = "r", extra = "") {
+  Chunk.N <<- Chunk.N + 1
+  c(sprintf('```{%s chunk%03d, code = CODE[["%s"]], eval = FALSE, echo = TRUE%s}', engine, Chunk.N, key, extra), "```", "")
+}
+
+# A figure box: opens and closes, numbered in order of appearance, with what it shows and what it tells us
+fig <- function(file, title, shows, tells, width = "100%") list(file = file, title = title, shows = shows, tells = tells, width = width)
+map_fig <- function(f) {
+  if (!file.exists(file.path(Fig.Dir, f$file))) stop("Figure not found in outputs/figures: ", f$file)
+  Fig.N <<- Fig.N + 1; Fig.Used <<- c(Fig.Used, f$file)
+  c('<details class="map" open>', sprintf("<summary>Figure %d. %s</summary>", Fig.N, f$title), "",
+    sprintf("![](../outputs/figures/%s){width=%s}", f$file, f$width), "",
+    sprintf("**What it shows.** %s", f$shows), "", sprintf("**What it tells us.** %s", f$tells), "", "</details>", "")
+}
+
+# One script: its header, then each phase with a plain-language note, the code, and whatever figures or tables follow it
+script_section <- function(file, notes, after = list()) {
+  L <- read_lines(file); at <- grep("^# PHASE [0-9]+b?:", L)
+  keys <- sub("^# PHASE ([0-9]+b?):.*$", "\\1", L[at])
+  titles <- trimws(sub("\\s*log_phase\\(.*$", "", sub("^# PHASE [0-9]+b?:\\s*", "", L[at])))
+  ends <- c(at[-1] - 1L, length(L))
+  id <- gsub("[^A-Za-z0-9]", "", basename(file)); Scripts.Shown <<- c(Scripts.Shown, file)
+  CODE[[paste0(id, "head")]] <<- L[seq_len(at[1] - 1L)]
+  out <- c(sprintf("[Header of %s: purpose, inputs, outputs and run notes]{.src-note}", file), "", code_chunk(paste0(id, "head")))
+  for (i in seq_along(keys)) {
+    k <- keys[i]; key <- paste0(id, "p", k); CODE[[key]] <<- L[at[i]:ends[i]]
+    note <- notes[[k]]
+    if (is.null(note)) { note <- "*Not yet described on this page.*"; Undescribed <<- c(Undescribed, sprintf("%s, phase %s", file, k)) }
+    out <- c(out, sprintf("### Phase %s: %s {-}", k, titles[i]), "", note, "", sprintf("[Lines %d-%d of %s]{.src-note}", at[i], ends[i], file), "", code_chunk(key))
+    for (item in after[[k]]) out <- c(out, if (is.list(item)) map_fig(item) else item)
+  }
+  cat(knitr::knit_child(text = out, envir = Knit.Env, quiet = TRUE), sep = "\n")
+}
+
+gee_section <- function(file, what, informs) {
+  id <- gsub("[^A-Za-z0-9]", "", basename(file)); CODE[[id]] <<- read_lines(file); Scripts.Shown <<- c(Scripts.Shown, file)
+  out <- c(sprintf("### %s {-}", basename(file)), "", sprintf("**What it does.** %s", what), "", sprintf("**What it informs.** %s", informs), "",
+           code_chunk(id, "js", ', class.source = "foldable"'))
+  cat(knitr::knit_child(text = out, envir = Knit.Env, quiet = TRUE), sep = "\n")
+}
+
+# ---- the numbers quoted in the text ----
+State <- tb("rpi_current_state.csv"); Unc <- tb("rpi_trend_uncertainty.csv"); Pix <- tb("rpi_pixel_significance.csv")
+Skill <- tb("rpi_model_skill.csv"); Adj <- tb("rpi_rainfall_adjusted.csv"); Pow <- tb("rpi_detectable_trend.csv")
+Terr  <- tb("rpi_terrain_association.csv"); Reg <- tb("rpi_regional_context.csv"); Bnd <- tb("01_boundary_summary.csv")
+Gap   <- tb("water_gap_summary.csv"); Hyp <- tb("pan_hypothesis_scores.csv"); Zon <- tb("recommendation_zone_summary.csv")
+Sit   <- tb("candidate_pan_sites.csv"); Fx <- tb("fire_woody_loss_crosstab.csv"); Str <- tb("stress_summary.csv")
+Clim  <- tb("climate_context_summary.csv"); Pml <- tb("pml_summary.csv")
+gap_at  <- function(r) Gap[Gap$radius_km == r, ]
+amaka   <- Reg[Reg$is_amaka %in% TRUE, ][1, ]
+pow_at  <- function(b) Pow$detected_pct[abs(Pow$slope_per_year - b) < 1e-9]
+rain    <- Clim[Clim$dataset == "CHIRPS" & Clim$variable == "rainfall_mm" & Clim$season == "ANNUAL", ]
+env     <- Fx[Fx$scope == "envelope", ]
+```
+
+```{css, echo = FALSE}
+details.map { border: 1px solid #d9dee3; border-radius: 6px; padding: 0.35em 1em 0.6em; margin: 0.8em 0 1.6em; background: #fbfcfd; }
+details.map > summary { cursor: pointer; font-weight: 600; color: #2c3e50; padding: 0.35em 0; }
+details.map > summary:hover { color: #18bc9c; }
+details.map img { display: block; margin: 0.4em auto 0.8em; max-width: 100%; height: auto; }
+.src-note { display: block; font-size: 0.85em; color: #6c7a89; margin: 0.6em 0 0.1em; }
+.note { border-left: 4px solid #f39c12; background: #fef7ea; padding: 0.6em 1em; margin: 1em 0; }
+#map-controls { position: fixed; right: 18px; bottom: 18px; z-index: 1050; background: #ffffff; border: 1px solid #cfd6dc; border-radius: 6px;
+                padding: 6px 8px; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15); font-size: 0.85em; }
+#map-controls .lbl { display: block; color: #6c7a89; margin: 0 2px 3px; }
+#map-controls button { margin: 2px; }
+pre { max-height: 640px; overflow-y: auto; }
+table { margin: 0.6em 0 1.4em; }
+```
+
+<div id="map-controls">
+<span class="lbl">Show or hide everything</span>
+<button type="button" class="btn btn-default btn-xs" onclick="document.querySelectorAll('details.map').forEach(function (d) { d.open = true; });">Show all maps</button>
+<button type="button" class="btn btn-default btn-xs" onclick="document.querySelectorAll('details.map').forEach(function (d) { d.open = false; });">Hide all maps</button><br>
+<button type="button" class="btn btn-default btn-xs" onclick="$('div.r-code-collapse, div.foldable-collapse').collapse('show');">Show all code</button>
+<button type="button" class="btn btn-default btn-xs" onclick="$('div.r-code-collapse, div.foldable-collapse').collapse('hide');">Hide all code</button>
+</div>
+
+# How to use this page
+
+This page walks through the Amaka analysis in the order it runs. Each step has:
+
+1. **A plain-language note** on what the step does.
+2. **The code**, folded away. Click **Show** to read it; the **Code** menu at the top right opens or closes all of it.
+3. **The maps, figures and tables** it produces, each with **what it shows** and **what it tells us**.
+
+The panel at the bottom right shows or hides every map or every code block at once. If you only want the results, keep the code folded and read the figure boxes.
+
+## The questions the analysis answers {-}
+
+1. **Why do three of the water pans not hold water for long?**
+2. **What is the baseline for the dam being desilted**, so that its effect can be measured later?
+3. **Where could new pans go**, and should failed ones be restored first?
+
+Vegetation condition, rainfall, fire and terrain are the context for all three.
+
+## Reading the maps: four things that catch people out {-}
+
+::: {.note}
+* **The RPI trend map is coloured the opposite way to what most people expect: blue is a falling slope, red-brown is a rising one.** Read its legend before drawing any conclusion.
+* On the **stress** maps, paler (yellow) means **more** stress.
+* On the **ET, GPP, Es/ET, bare-soil and NDVI** maps, paler means a **higher** value.
+* **Black outline** = the analysed polygon (in the pan maps it is dashed). **Red dots** = pans that do not hold water; **blue** = the working dam. Coarse data (RPI at 460 m, water fluxes at 500 m) appear as square blocks on purpose: they are not smoothed.
+:::
+
+# The workflow at a glance
+
+```{r workflow, fig.width = 9, fig.height = 3.6, out.width = "100%", fig.cap = "**Figure 1.** How the pieces fit together. Earth Engine exports the satellite layers; the R scripts turn them, with the field points and boundary, into maps and tables; the report and this page read those."}
+library(ggplot2)
+stages <- data.frame(x0 = c(0, 2.6, 5.2, 7.8), x1 = c(2.4, 5.0, 7.6, 10.2),
+                     title = c("1  Inputs", "2  Terrain and water", "3  Vegetation and climate", "4  Decisions"),
+                     fill  = c("#dfeaf5", "#e4f1de", "#fdebd0", "#eddff0"))
+items <- list(c("TTWCA boundaries", "Field points and pan list", "RPI v2, PML-V2", "Earth Engine exports (gee/01-10)"),
+              c("01 boundary and CRS", "02 DEM", "03 streams, wetness, slope", "08 pan catchments, water gap"),
+              c("04 RPI condition and trend", "05 water fluxes, rainfall", "06 land cover", "07 riparian strips", "09 fire and woody loss"),
+              c("10 stress index, zones", "11 candidate pan sites", "12 figures", "13 robustness checks", "Report and this page"))
+txt <- vapply(items, function(i) paste(unlist(lapply(i, function(s) paste(strwrap(s, 26, initial = "• ", prefix = "   "), collapse = "\n"))), collapse = "\n"), "")
+ggplot() +
+  geom_rect(data = stages, aes(xmin = x0, xmax = x1, ymin = 2.6, ymax = 10, fill = fill), colour = "grey35", linewidth = 0.4) +
+  scale_fill_identity() +
+  geom_text(data = stages, aes(x = (x0 + x1) / 2, y = 9.3, label = title), fontface = "bold", size = 3.7) +
+  geom_text(data = cbind(stages, txt = txt), aes(x = x0 + 0.1, y = 8.5, label = txt), hjust = 0, vjust = 1, size = 3.1, lineheight = 1.1) +
+  annotate("segment", x = c(2.4, 5.0, 7.6), xend = c(2.6, 5.2, 7.8), y = 6.3, yend = 6.3, arrow = arrow(length = unit(0.1, "in")), linewidth = 0.7) +
+  coord_cartesian(xlim = c(-0.05, 10.25), ylim = c(2.5, 10.1), expand = FALSE) +
+  theme_void()
+```
+
+```{r scripts-table, results = "asis"}
+cat(kbl(data.frame(
+  Script = c("00_setup.R", "01_boundary_prep.R", "02_dem_prep.R", "03_hydrology.R", "04_rpi_analysis.R", "05_pmlv2_ecohydrology.R", "06_landcover_studypixels.R",
+             "07_riparian_analysis.R", "08_water_pans_analysis.R", "09_fire_history.R", "10_integrated_stress.R", "11_pan_siting.R", "12_maps_figures.R", "13_rpi_robustness.R"),
+  `What it does` = c("Packages, paths and every setting", "Analysis area, coordinate check, 7 km envelope", "Elevation model", "Streams, wetness, slope",
+                     "Vegetation condition (RPI) and its trend", "Water fluxes, rainfall, drought years", "Land cover and bare ground", "Streamside strips",
+                     "Pan catchments, water gap, why pans fail", "Burn history against tree loss", "Stress index and action zones", "New pan sites",
+                     "Report figures", "How far the RPI results can be pushed"),
+  `What it informs` = c("Where to change a choice", "What 'Amaka' means in every number", "The terrain every water result rests on", "Where water flows and collects",
+                        "Whether condition is changing", "How dry it gets, and how water is used", "What the vegetation is", "Where to manage corridors separately",
+                        "Question 1 and 2", "Whether fire explains woody loss", "Where to intervene", "Question 3", "Reading the results", "How confidently to say it"),
+  check.names = FALSE), "The scripts, in run order"), sep = "\n")
+```
+
+# Setting up: packages, paths and settings
+
+Every other script starts by loading `R/00_setup.R`.
+
+```{r, results = "asis"}
+script_section("R/00_setup.R", list(
+  "1"  = "Loads every package with `pacman::p_load()`, which installs anything missing, so a new computer can run the pipeline.",
+  "2"  = "Finds the repository folder by walking up until `R/00_setup.R` is seen, then defines the data and output folders.",
+  "3"  = "**The only place to edit on another machine:** where the boundary layers, the RPI v2 rasters and the PML-V2 stack sit (or set the `AMAKA_DATASETS_DIR` environment variable).",
+  "4"  = "Every choice the analysis makes is a named setting here: boundary mode, stream threshold, riparian width, water-gap radii, stress and siting weights, runoff coefficient. Change one, re-run, and every dependent result changes consistently.",
+  "5"  = "Defines the long rains (March-May), short rains (October-December), dry season (January-February and June-September) and annual windows, so every dataset is cut the same way.",
+  "6"  = "Small utilities: progress messages, file checks and reading the Tsavo shapefiles with the checked coordinate system.",
+  "6b" = "Shared tools for the analysis: reading the pan list, building the analysis grid on the RPI pixels, area-weighted means for fine layers, centre-point sampling for coarse layers, and the scaling of stress-index terms.",
+  "7"  = "Starts WhiteboxTools, the engine that does the hydrology.",
+  "8"  = "Prints the settings in force, so each run records what it used."))
+```
+
+# Where is Amaka? Boundary and coordinate check
+
+The analysed area is `r fx(Bnd$area_ha_geometry, 0)` ha: the TTWCA polygon catalogued as *Musamiti*, `r fx(abs(Bnd$aoi_vs_listed_pct), 0)`% smaller than the `r fx(Bnd$area_ha_listed_ttwca, 0)` ha TTWCA lists for Amaka.
+
+```{r, results = "asis"}
+script_section("R/01_boundary_prep.R", list(
+  "1"  = "Reads the ranch, settled-area and National Park layers.",
+  "2"  = "Tsavo shapefiles have sometimes arrived in the older Arc 1960 datum, about 300 m off. This numeric test compares ranch edges with park boundaries under both readings; here it could not decide.",
+  "3"  = "Selects Amaka (listed as `MUSAMITI`) and builds the analysis area.",
+  "3b" = "Writes Google Earth overlays of both readings. The overlay on imagery confirmed the file's coordinate system.",
+  "4"  = "Buffers the ranch by 7 km, so that upslope land draining onto it is not cut off.",
+  "5"  = "Writes the boundary and context layers that every later script and map uses.",
+  "6"  = "Writes the same boundary into the first Earth Engine script, so the satellite exports use exactly this shape.",
+  "7"  = "Draws the coordinate-system check figure.",
+  "7b" = "Draws the study-area figure.",
+  "8"  = "Prints what to do next."),
+  after = list(
+    "7"  = list(fig("01_crs_verification.png", "Coordinate-system check", "Left: Amaka (orange) among the TTWCA ranches, with parks in green and settled areas in yellow. Right: the boundary under the two readings, black (file tag) and red (Arc 1960).",
+                    "The wrong reading would shift every boundary and map by about 316 m. The imagery overlay confirmed the black outline.")),
+    "7b" = list(fig("01_aoi.png", "The analysis area and the field points", "The analysed polygon (orange), the neighbouring Kambanga polygon (yellow) and the seven points recorded in the field.",
+                    "Three points, including two of the four located dams (and the only working one), fall **outside** the analysed polygon. Every ranch-wide number refers to the orange area.", "70%"),
+                fig("field_points_vs_boundary.png", "Field points by type", "The same points coloured by what they are: borehole, dam, rock-catchment reservoir, scout post.",
+                    "Why dams outside the line are still analysed: they serve the ranch. (This map was drawn once during the field-point check; no script regenerates it.)", "70%"))))
+```
+
+# The elevation model
+
+```{r, results = "asis"}
+script_section("R/02_dem_prep.R", list(
+  "1"  = "Finds the elevation export from Earth Engine (Copernicus GLO-30, about 30 m).",
+  "2"  = "Loads it, puts it in metres (UTM 37S) and clips it to the 7 km envelope.",
+  "3"  = "Basic quality checks: coverage, gaps and value range.",
+  "3b" = "Compares elevations with those read off the phone at the field points: a free, independent check.",
+  "4"  = "Optional smoothing, switched **off**, because it would change where water is predicted to flow.",
+  "5"  = "Writes the elevation model used by the hydrology, with a log of how it was made.",
+  "6"  = "Draws the elevation map."),
+  after = list("6" = list(fig("02_dem_clip_map.png", "Elevation over the 7 km envelope", "Elevation with shading; Amaka in black, the 7 km buffer dashed.",
+                              "The land is very flat. The one feature is the hill at the north-west corner, which drains onto the ranch and matters for the Mickles 2 dam.", "75%"))))
+```
+
+# Where water flows: streams, wetness and slope
+
+```{r, results = "asis"}
+script_section("R/03_hydrology.R", list(
+  "1"  = "Loads the elevation model and helper functions.",
+  "2"  = "Cuts through small artificial dips (breaching) rather than filling them, so real pans are not erased, then computes which way water flows from each cell and how much area drains to it.",
+  "3"  = "Slope, topographic wetness index (where water tends to collect) and topographic position (valley or ridge).",
+  "4"  = "How much upslope area makes a stream? Tries several thresholds and checks each against the dam locations and the greenness of stream corridors, instead of accepting a default.",
+  "5"  = "Draws streams at the chosen threshold and ranks them by Strahler order (bigger number = bigger channel).",
+  "6"  = "Cuts the layers to Amaka for reporting, keeping the wider versions for catchments.",
+  "7"  = "Summary numbers: slope, stream length and density.",
+  "7b" = "A table of terrain values for every analysis cell, used to relate vegetation to terrain.",
+  "8"  = "Check figures."),
+  after = list(
+    "4" = list(fig("03_stream_calibration.png", "Choosing the stream threshold", "For thresholds from 250 to 5,000 cells: dams within 100 m of a stream; how much greener stream corridors are in the dry season; and drainage density. Dashed line = threshold used.",
+                   "2,000 cells (1.8 km^2^) is the sparsest network that still puts all four dams on a stream while keeping most of the greenness contrast.", "60%")),
+    "8" = list(fig("03_streams_check_map.png", "Streams and pans", "Streams by Strahler order over shaded relief, with the four located pans.",
+                   "The main channel runs south-east through the western half of the ranch, past the headquarters reservoir (P02). The other dams sit on smaller tributaries.", "70%"),
+               fig("fig_terrain.png", "Terrain of Amaka", "Streams, wetness index, slope and elevation (drawn by `12_maps_figures.R`).",
+                   "Amaka is nearly flat (mean slope 1.5 degrees) with relief only on the hill. Wet ground follows the channels: that is where water-harvesting structures can work."))))
+```
+
+# Vegetation condition: the Relative Productivity Index (RPI)
+
+RPI is actual plant productivity divided by the productivity modelled as possible there (the RPI v2 product, Lomax et al. 2026). A value of 0.62 means vegetation is producing about 62% of its modelled potential. It is a condition ratio, not a measure of cause.
+
+```{r, results = "asis"}
+script_section("R/04_rpi_analysis.R", list(
+  "1" = "Reads RPI, actual and potential productivity and the model-skill layers on the roughly 460 m analysis grid.",
+  "2" = "The ranch average, spread and percentiles for every year from 2000 to 2022.",
+  "3" = "For every pixel, a Theil-Sen slope (a trend line that resists outlier years) and its Mann-Kendall significance. A pixel is *degrading* only if it is falling **and** p < 0.1.",
+  "4" = sprintf("The same test on the ranch average: slope %s per year, p = %s. It also records how well the potential-productivity model fits here: R^2^ = %s, with a typical error of about %s%% of actual productivity, a moderate fit.",
+                fx(Unc$sen_slope[1], 4), fx(Unc$mk_p[1], 2), fx(Skill$rsq, 2), fx(Skill$mae_pct_of_gpp, 0)),
+  "5" = "Averages RPI by wetness class, to see whether wetter ground performs better.",
+  "6" = "An independent check against MODIS greenness. Year to year the two agree only weakly, so RPI should not be read as simply 'greenness'.",
+  "7" = "Writes the map layers."),
+  after = list("7" = list(
+    fig("fig_rpi_maps.png", "RPI now, and its trend", "Left: average RPI for 2020-2022 (brown low, about 0.5; blue high, about 0.8). Right: trend 2000-2022 per pixel; **blue is falling, red-brown is rising**.",
+        sprintf("Condition is patchy rather than divided into good and bad zones. There is no coherent area of decline: only %d of %d pixels have a significant trend (%d falling, %d rising), and none survives a false-discovery-rate correction.",
+                Pix$declining + Pix$increasing, Pix$n_pixels, Pix$declining, Pix$increasing)),
+    fig("fig_rpi_series.png", "RPI year by year", "Ranch average for each year (points), the middle 80% of pixels (grey band) and the trend line (dashed).",
+        sprintf("No detectable trend. The year-to-year swings are far bigger than any drift; the two lowest years, 2001 and 2003, were drought years. The 95%% range of the slope is %s to %s per year, so a modest decline cannot be ruled out: say *no detectable change*, not *stable*.",
+                fx(Unc$slope_lo95[1], 4), fx(Unc$slope_hi95[1], 4))))))
+```
+
+# Water fluxes and rainfall
+
+```{r, results = "asis"}
+script_section("R/05_pmlv2_ecohydrology.R", list(
+  "1" = "Loads the seasonal PML-V2 layers: productivity and the three parts of evapotranspiration (transpiration through plants, evaporation from soil, and evaporation of intercepted rain).",
+  "2" = "Ranch averages for each season and year.",
+  "3" = "Checks the units against an independent local copy of the same product.",
+  "4" = sprintf("Long-term averages per season. About %s%% of the water leaving the ranch evaporates straight from soil rather than passing through plants.", fx(100 * Pml$es_frac_mean[Pml$season == "ANNUAL"], 0)),
+  "5" = sprintf("Climate context: CHIRPS rainfall (about %s mm a year; %d drought and %d wet years in %d; no significant trend), soil moisture, land-surface temperature and greenness.",
+                fx(rain$mean, 0), rain$n_drought_years, rain$n_wet_years, rain$n_years)),
+  after = list(
+    "4" = list(fig("fig_pml_dry_vs_wet.png", "Dry season against long rains", "Evapotranspiration, productivity and soil-evaporation share; left column dry season, right column long rains. Paler means higher.",
+                   "Both water use and productivity are far higher in the rains. The soil-evaporation share is also higher then, because wet soil evaporates freely, so it is not a measure of how dry it is.", "70%")),
+    "5" = list(fig("fig_rainfall_series.png", "Seasonal rainfall", "Rainfall each year for the long rains, short rains and dry season; orange = drought years, blue = wet years (standardised precipitation index).",
+                   "The short rains swing the most from year to year. There is no significant rainfall trend, so a flat RPI is not simply wetter years hiding a decline (checked directly in script 13).", "80%"))))
+```
+
+# What the vegetation is: land cover
+
+```{r, results = "asis"}
+script_section("R/06_landcover_studypixels.R", list(
+  "1" = "The share of trees, shrubs, grass and bare ground in each analysis cell, from the 10 m WorldCover map.",
+  "2" = "Seasonal bare-soil, greenness and water indices from Sentinel-2 at 10 m.",
+  "3" = "Tests whether 10 m data really carry more detail inside the ranch than the 500 m pixels. They do, which is why they are used.",
+  "4" = "Flags cells that are both wet (collect water) and bare: the places where regeneration is physically possible.",
+  "5" = "Cross-tabulates cover, wetness and RPI, and writes the maps."),
+  after = list(
+    "3" = list(fig("fig_landcover_sources.png", "Land cover from different sources", "Cover shares from the Kenya-wide rangeland pixels, those pixels within Amaka, and 10 m WorldCover.",
+                   "Amaka is about 94% shrubland with very few trees and no mapped bare class. Because of that, shrub-to-tree ratios are meaningless here and the bare-soil index stands in for bare ground.", "85%")),
+    "5" = list(fig("fig_bsi_ndvi_seasons.png", "Bare soil and greenness by season", "Bare-soil index (top) and NDVI (bottom), dry season (left) and long rains (right), at 10 m. Paler means higher (barer, or greener).",
+                   "Fine detail such as channels shows up clearly. The straight-edged patches and lines look like human land use or tracks; they are not interpreted here.", "85%"))))
+```
+
+# Streamside (riparian) strips
+
+```{r, results = "asis"}
+script_section("R/07_riparian_analysis.R", list(
+  "1" = "Draws 125 m strips each side of the larger streams (Strahler order 2 and above).",
+  "2" = "Compares each layer inside the strips with the rest of the ranch, in standard deviations (an effect size, not a significance test).",
+  "3" = "Shows how condition changes with distance from a stream.",
+  "4" = "Writes the strip mask."),
+  after = list(
+    "1" = list(fig("fig_riparian_map.png", "Where the strips are", "Riparian strips (blue) on shaded relief.", "About 7% of the ranch. Rivers attract large animals, so these are reported on their own.", "60%")),
+    "2" = list(fig("fig_riparian_contrast.png", "Strips against the rest of the ranch", "Bars to the right: higher in the strips. Blue layers are fine enough to see a 250 m strip; grey ones are not.",
+                   "The strips are modestly greener, wetter and less bare, with more grass and less shrub. Ignore the grey bars, including RPI: at 460 m a strip is mostly its surroundings.", "80%")),
+    "3" = list(fig("fig_riparian_gradient.png", "Change with distance from streams", "Dry-season greenness, bare soil, shrub and grass share in distance bands.",
+                   "The stream effect fades by roughly 500 m to 1 km. It is real but small.", "80%"))))
+```
+
+# The water pans
+
+This is the core of questions 1 and 2. Only one located structure holds water, the working dam (P04), and it lies outside the analysed polygon. The dam being desilted has no coordinates, so **its baseline cannot yet be computed**.
+
+```{r, results = "asis"}
+g5 <- gap_at(5); g10 <- gap_at(10)
+script_section("R/08_water_pans_analysis.R", list(
+  "1" = "Reads the pan list and the dam centres read from satellite imagery (the field points were recorded from a distance).",
+  "2" = "Moves each stream-fed dam onto the nearest mapped channel and traces its catchment (the land that drains into it). The headquarters rock-catchment reservoir is not stream-fed, so it gets a 500 m circle instead.",
+  "3" = "Gathers the layers summarised over each catchment.",
+  "4" = "Distance to water, service areas at 3, 5, 10 and 15 km, and the **water gap**: the part of the ranch beyond reach of a working pan.",
+  "5" = "Status-specific diagnostics: four failure hypotheses for failed pans, pressure on the working dam, and the baseline for the dam being desilted.",
+  "6" = "Writes the tables; if the desilting dam has no coordinates, writes a clear marker instead of a misleading table."),
+  after = list(
+    "2" = list(
+      fig("fig_pan_AMK_P01.png", "Mickles 2 dam and its catchment", "Catchment in blue; ranch boundary dashed.", "560 ha of steep ground draining off the hill: water arrives fast and in bursts.", "55%"),
+      fig("fig_pan_AMK_P02.png", "Headquarters rock-catchment reservoir", "A 500 m circle, not a catchment; a mapped channel runs through it.", "Satellites cannot say whether the structure sits on the river. It needs a field visit.", "55%"),
+      fig("fig_pan_AMK_P03.png", "Mickles 1 dam and its catchment", "Catchment in blue; the dam lies just outside the ranch.", "Only 251 ha drains to it, a third of the working dam's catchment: probably too little water to fill it.", "55%"),
+      fig("fig_pan_AMK_P04.png", "The working dam and its catchment", "Catchment in blue.", "759 ha, the largest. It is the only reliable water, so it carries the pressure of the whole ranch and its neighbours.", "65%")),
+    "4" = list(
+      fig("fig_water_gap.png", "The water gap", "Orange = ranch land beyond reach of the working dam at 5 km (left) and 10 km (right).",
+          sprintf("%s%% of the ranch is more than 5 km from working water and %s%% more than 10 km (the south-west corner). If the one working dam fails, nothing is left within 15 km.", fx(g5$gap_functional_pct, 0), fx(g10$gap_functional_pct, 0))),
+      kbl(data.frame(`Radius (km)` = Gap$radius_km, `Water gap (ha)` = round(Gap$gap_functional_ha), `Water gap (%)` = round(Gap$gap_functional_pct, 1), `Gap if every pan worked (%)` = round(Gap$gap_any_pan_pct, 1), check.names = FALSE), "Water gap at four distances")),
+    "5" = list(
+      fig("fig_hypotheses.png", "Why the failed pans might fail", "Evidence score for four hypotheses (0.5 = typical of the ranch). Diamonds: the working dam on the same test.",
+          "Mickles 1 looks like a supply problem (small catchment); Mickles 2 like a fast-runoff problem on steep ground. Siltation does not separate working from failed dams. None of this replaces inspecting the wall, spillway, leakage and silt.", "75%"),
+      kbl(data.frame(Pan = sub("AMK_", "", Hyp$pan_id), Hypothesis = Hyp$hypothesis, Score = round(Hyp$score, 2), `Working dam` = round(Hyp$control_score, 2), check.names = FALSE), "Failure hypotheses and scores"))))
+```
+
+# Fire and tree loss
+
+```{r, results = "asis"}
+script_section("R/09_fire_history.R", list(
+  "1" = "Loads burned-area maps (500 m), active-fire detections and Hansen tree loss (30 m).",
+  "2" = "How often and how recently each area burned.",
+  "3" = "Fire and tree loss year by year.",
+  "4" = sprintf("Separates tree loss that coincides with a burn from loss that does not. Where fire occurs, trees are lost about %s times as often; but only %s%% of loss around Amaka coincides with fire. The rest is **not fire**, which is not the same as saying elephants did it.",
+                fx(env$exposure_rate_ratio, 0), fx(env$burned_and_lost_pct, 1)),
+  "5" = "A per-cell table used by the stress index and siting.",
+  "6" = "Fire measures for each pan catchment.",
+  "7" = "Check figures."),
+  after = list("7" = list(
+    fig("09_fire_by_year.png", "Fire and tree loss by year", "Burned area, fire detections and tree loss, inside the ranch (left) and in the 7 km envelope (right).",
+        "Fire is rare on the ranch (mapped only in 2004 and 2008), and tree loss mapped here ends in 2014."),
+    fig("09_fire_map.png", "Burned areas and lost trees", "Times burned (orange, red) and mature-tree loss pixels (green dots).",
+        "Loss is mostly outside the ranch, to the north and north-west, and rarely under a burn.", "65%"))))
+```
+
+# Stress index and action zones
+
+```{r, results = "asis"}
+dry <- Str[Str$season == "DRY", ]
+script_section("R/10_integrated_stress.R", list(
+  "1" = "Puts every ingredient on the 30 m grid; coarse data are copied, not smoothed.",
+  "2" = sprintf("Combines five terms, each scaled 0-1 against the ranch itself: low RPI (30%%), a falling RPI (20%%), soil-evaporation share (20%%), bare ground (15%%) and dryness of position (15%%). The dry-season average is %s. Because of the scaling it **ranks places within Amaka only**.", fx(dry$aoi_mean, 2)),
+  "3" = "Averages the index back onto the analysis cells.",
+  "4" = "Turns the layers into action zones: A regeneration possible, B catchment works, C pan protection, D large-herbivore comfort (wet ground, and near water), E a waterless buffer.",
+  "5" = "Check figures."),
+  after = list(
+    "2" = list(fig("fig_stress.png", "Stress index", "Long rains, dry season, and dry minus long rains. Paler is **more** stressed; on the difference map brown is higher in the dry season, blue lower.",
+                   "The two seasons look almost the same (correlation 0.94): the index reads vegetation structure, not seasonal stress. Treat it as a way to rank places, not to measure animal impact.")),
+    "4" = list(
+      fig("fig_zones.png", "Action zones", "Where zones overlap the map shows B over A over C over E over D-dry over D-wet.",
+          "Zone C (pan protection) is empty: no pan catchment is both highly stressed and declining. Zone E in the south-west is waterless only because the two western pans have failed.", "75%"),
+      fig("fig_zone_areas.png", "Area of each zone", "Grey: the zone as defined (zones overlap). Blue: what is left after overlaps are resolved.",
+          "Most of the ranch is D-wet comfort habitat; D-dry is small because the only working dam is outside the ranch.", "75%"),
+      kbl(data.frame(Zone = Zon$zone, `Area (ha)` = round(Zon$overlapping_ha), `% of Amaka` = round(Zon$overlapping_pct_of_aoi, 1), `Left after overlaps (ha)` = round(Zon$exclusive_ha), check.names = FALSE), "Recommendation zones")),
+    "5" = list(
+      fig("10_stress_check.png", "Stress surfaces in context", "The same three surfaces over the wider envelope.", "A working check that the index is computed only inside Amaka and lines up with terrain."),
+      fig("10_zones_check.png", "Zones in context", "Zones with the four located pans.", "A working check: zone E sits where the failed western pans leave the ranch without water.", "70%"))))
+```
+
+# Where could new pans go?
+
+```{r, results = "asis"}
+script_section("R/11_pan_siting.R", list(
+  "1" = "Gathers the layers on the 30 m grid.",
+  "2" = "Scores every point: water gap, drainage that could fill a dam, large-herbivore habitat, refuge from settlement and edges, woody cover, minus penalties for the waterless zone, tree loss risk and closeness to settlement. A site must also pass hard rules (drainage line, inside the ranch, outside Zone E).",
+  "3" = "Re-runs the choice 16 times with each weight changed, to see whether the same places come up.",
+  "4" = "Describes each candidate: catchment, likely water yield, land newly within reach of water, trees at risk, nearby pans.",
+  "5" = "Draws the map.",
+  "6" = "Adds candidates to the pan list only if `Cfg.Siting.Append` is switched on after confirmation."),
+  after = list("5" = list(
+    fig("pan_siting_map.png", "Candidate sites at 3 km spacing", "Numbered diamonds are candidates; colour shows suitability only where a pan could be built (brown higher); purple is the excluded waterless zone.",
+        sprintf("Only %s ha can take a pan, so just %d sites fit. Three sit about 0.9-1.5 km from a failed pan: compare restoring those before building new ones. Appearing in most weight variants reflects how few channels qualify, not proof that a site is good.",
+                fx(Sit$eligible_area_ha[1], 0), nrow(Sit)), "70%"),
+    fig("pan_siting_map_spacing_1500m.png", "Candidate sites at 1.5 km spacing", "The same scoring with closer spacing.", "Eight sites, but the extra ones cluster on the same channels.", "70%"),
+    kbl(data.frame(Site = Sit$site_id, Suitability = round(Sit$suitability, 2), `Picked in (% of variants)` = round(Sit$stability_pct), `Catchment (ha)` = round(Sit$catchment_ha),
+                   `Yield (1000 m3 a year)` = round(Sit$annual_yield_m3 / 1000), `Newly within 5 km of water (ha)` = round(Sit$newly_covered_gap_ha_5km), check.names = FALSE), "Candidate sites (yield assumes a 10% runoff coefficient; there is no gauge data)"))))
+```
+
+# The report figures
+
+```{r, results = "asis"}
+script_section("R/12_maps_figures.R", list(
+  "1" = "Shared map styling: hillshade underneath, fixed colour scales, the ranch outline and pan symbols.",
+  "2" = "Draws every report figure. Each is built separately, so one failure does not stop the rest. The figures appear in their topic sections above."))
+```
+
+# How far can the RPI results be pushed?
+
+A "no trend" result invites questions. This script answers them.
+
+```{r, results = "asis"}
+script_section("R/13_rpi_robustness.R", list(
+  "1" = "Loads the pixel table, the ranch series and rainfall.",
+  "2" = sprintf("Current state (2020-2022): mean %s, spread %s across pixels, %d of %d below 0.50. Over the whole record the pixel means are less spread out, so the two periods must not be mixed.",
+                fx(State$mean[1], 2), fx(State$sd[1], 2), State$n_below_050[1], State$n_pixels[1]),
+  "3" = "The slope's 95% interval, and what happens without the first or last year. The sign flips without 2000, so quote the interval, not the slope.",
+  "4" = "Pixels significant before and after correcting for testing 222 pixels at once.",
+  "5" = sprintf("Is rainfall hiding a decline? After allowing for annual rainfall the trend is still flat (%s per year, p = %s).", fx(Adj$year_effect[2], 4), fx(Adj$p_year[2], 2)),
+  "6" = sprintf("How big a change could 23 years reveal? A fall of 0.008 a year would be caught %s%% of the time, one of 0.004 only %s%%.", fx(pow_at(0.008), 0), fx(pow_at(0.004), 0)),
+  "7" = sprintf("Terrain: RPI is lower on higher ground (rank correlation %s); wetness and valley position matter little.", fx(Terr$spearman_rho[Terr$terrain_variable == "elev_mean"], 2)),
+  "8" = "The same trend test for each pan catchment.",
+  "9" = sprintf("Regional context: Amaka ranks %d of %d TTWCA ranch polygons for current RPI.", as.integer(amaka$rank_now), nrow(Reg))),
+  after = list(
+    "3" = list(kbl(data.frame(Series = Unc$series, `Slope per year` = fx(Unc$sen_slope, 4), `95% low` = fx(Unc$slope_lo95, 4), `95% high` = fx(Unc$slope_hi95, 4), p = fx(Unc$mk_p, 2), check.names = FALSE), "How certain is the trend?")),
+    "6" = list(kbl(data.frame(`Trend (RPI per year)` = fx(Pow$slope_per_year, 3), `Change over the record` = fx(Pow$change_over_record, 2), `% of the mean` = round(Pow$change_pct_of_mean), `Found in (% of simulations)` = round(Pow$detected_pct), check.names = FALSE), "What the record can detect")),
+    "9" = list(kbl(head(data.frame(Ranch = Reg$ranch, `RPI 2020-22` = round(Reg$rpi_now, 2), Rank = as.integer(Reg$rank_now), check.names = FALSE), 5), "Five most productive TTWCA polygons (Amaka's rank is given above)"))))
+```
+
+# Earth Engine: where the satellite data come from
+
+These scripts run in the Google Earth Engine Code Editor over the buffered envelope. Their exports are downloaded into `data/gee_exports/` before the R scripts run.
+
+```{r, results = "asis"}
+gee_section("gee/01_amaka_boundary_export.js", "Saves the Amaka boundary (written by script 01) as an Earth Engine asset.", "Every other export uses exactly this shape.")
+gee_section("gee/02_dem_amaka_export.js", "Exports the elevation model (Copernicus GLO-30; FABDEM or SRTM optional).", "All streams, catchments, slopes and wetness.")
+gee_section("gee/03_chirps_rainfall.js", "Seasonal rainfall totals from CHIRPS (about 5.6 km).", "Drought years, pan yields and the rainfall check on RPI.")
+gee_section("gee/04_modis_lst.js", "Seasonal land-surface temperature from MODIS (1 km).", "Catchment context. The night export came out empty and is not used; the script is patched but untested.")
+gee_section("gee/05_modis_vi.js", "Seasonal NDVI and EVI from MODIS (250 m).", "The independent check on RPI.")
+gee_section("gee/06_sentinel2_vi_ndwi.js", "Seasonal NDVI, water index and bare-soil index from Sentinel-2 (10 m).", "Land cover detail, riparian strips and the bare-ground term of the stress index.")
+gee_section("gee/07_smap_soilmoisture.js", "Seasonal soil moisture from SMAP (9 km).", "Coarse catchment context only.")
+gee_section("gee/08_hansen_woodycover.js", "Tree cover and tree loss (Hansen, 30 m) and ESA WorldCover land cover (10 m).", "Woody cover and loss, land cover, and the trees a new pan would put at risk.")
+gee_section("gee/09_pmlv2_amaka_export.js", "Seasonal productivity and evapotranspiration parts from PML-V2 (500 m).", "Water use and the soil-evaporation term of the stress index.")
+gee_section("gee/10_fire_history.js", "Burned area (MODIS, 500 m) and active-fire detections (FIRMS).", "Fire history and the fire-against-tree-loss test.")
+```
+
+# What these results can and cannot say
+
+* **A satellite screening, not a survey.** Nothing has been checked on the ground, and there are no exclosures, pan records or animal counts.
+* **The boundary is coarse.** A better boundary from Amaka management or TTWCA can be dropped in (`Cfg.AOI.Mode = "file"`) and everything re-run.
+* **Pan positions** were read from imagery and are uncertain by roughly 50-150 m. Walls, spillways, leaks and silt are invisible from space.
+* **Ranks, not absolutes.** The stress index and zones compare places within Amaka only.
+* **Daytime view.** Satellites miss night-time animal movements.
+* **RPI** says how productive vegetation is relative to its potential, not why, and at 460 m it cannot see narrow features.
+
+# Reproducing this page
+
+1. Run the Earth Engine scripts and download their exports, then run `R/01` to `R/13` in order.
+2. Open `scripts/Amaka_Code_Walkthrough.Rmd` in RStudio and click **Knit**. The page is written to `outputs/reports/Amaka_Code_Walkthrough.html`.
+
+# Completeness check
+
+```{r completeness, results = "asis"}
+R.Files   <- file.path("R", list.files(file.path(Root, "R"), pattern = "\\.R$"))
+Gee.Files <- file.path("gee", list.files(file.path(Root, "gee"), pattern = "\\.js$"))
+Missing.Scripts <- setdiff(c(R.Files, Gee.Files), Scripts.Shown)
+Missing.Figs    <- setdiff(list.files(Fig.Dir, pattern = "\\.png$"), Fig.Used)
+cat(sprintf("Scripts shown: %d of %d. Figures shown: %d of %d. Code phases without a description: %d.\n\n",
+            length(c(R.Files, Gee.Files)) - length(Missing.Scripts), length(c(R.Files, Gee.Files)),
+            length(unique(Fig.Used)), length(list.files(Fig.Dir, pattern = "\\.png$")), length(Undescribed)))
+for (x in c(Missing.Scripts, Missing.Figs, Undescribed)) cat("* Not yet described: ", x, "\n", sep = "")
+```
